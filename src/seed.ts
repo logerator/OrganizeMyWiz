@@ -1,13 +1,15 @@
-import type { AllData, Hatch, Pet, PetRole, Routine, Snack, Wizard } from './types';
+import type { AllData, Hatch, InfoCard, Pet, PetRole, Wizard } from './types';
 
 // Starting data imported from the "Wiz pets" Google Sheet (tabs: balance, storm, fire, myth).
 // Seed items have fixed ids, so loading them twice (say, on two devices) never makes duplicates.
+// The card ids match what migrate.ts makes from the first version's routine and snacks.
 
+const fresh = { level: '', info: '', hatchAt: null, lastHatchId: null };
 const wizards: Wizard[] = [
-  { id: 'w-balance', name: 'Balance', school: 'Balance', account: 'logerator', order: 0, dailyDoneAt: null },
-  { id: 'w-storm', name: 'Storm', school: 'Storm', account: 'logerator2', order: 1, dailyDoneAt: null },
-  { id: 'w-fire', name: 'Fire', school: 'Fire', account: 'logerator3', order: 2, dailyDoneAt: null },
-  { id: 'w-myth', name: 'Myth', school: 'Myth', account: 'logerator4', order: 3, dailyDoneAt: null },
+  { id: 'w-balance', name: 'Balance', school: 'Balance', account: 'pop9123', order: 0, dailyDoneAt: null, ...fresh },
+  { id: 'w-storm', name: 'Storm', school: 'Storm', account: 'logerator2', order: 1, dailyDoneAt: null, ...fresh },
+  { id: 'w-fire', name: 'Fire', school: 'Fire', account: 'logerator3', order: 2, dailyDoneAt: null, ...fresh },
+  { id: 'w-myth', name: 'Myth', school: 'Myth', account: 'logerator4', order: 3, dailyDoneAt: null, ...fresh },
 ];
 
 type PetRow = [wizardId: string, name: string, role: PetRole, goal: string, talents?: string];
@@ -85,10 +87,12 @@ const hatchRows: HatchRow[] = [
   ['w-fire', 'Madame Doodle', 'Mister Doodle', '', 'Energy pet'],
 ];
 
-const routines: Routine[] = [
+const cards: InfoCard[] = [
   {
-    id: 'r-noob-hatching',
-    name: 'Noob hatching 101',
+    id: 'c-r-noob-hatching',
+    kind: 'checklist',
+    title: 'Noob hatching 101',
+    order: 0,
     steps: [
       'Put parents in shared bank, and a mount',
       'Make a new wizard',
@@ -100,13 +104,22 @@ const routines: Routine[] = [
       'Put baby in shared bank',
       'Repeat',
     ].map((text, i) => ({ id: `r-noob-hatching-${i + 1}`, text, done: false })),
+    counts: [],
+    text: '',
   },
-];
-
-const snacks: Snack[] = [
-  { id: 's-fancy-yogurt', wizardId: 'w-balance', name: 'Fancy Yogurt', qty: 2 },
-  { id: 's-captain-cantaloupe', wizardId: 'w-balance', name: 'Captain Cantaloupe', qty: 1 },
-  { id: 's-golden-wheat-bread', wizardId: 'w-balance', name: 'Golden Wheat Bread', qty: 1 },
+  {
+    id: 'c-snacks',
+    kind: 'counter',
+    title: 'Double pet XP snacks',
+    order: 1,
+    steps: [],
+    counts: [
+      { id: 's-fancy-yogurt', name: 'Fancy Yogurt', qty: 2 },
+      { id: 's-captain-cantaloupe', name: 'Captain Cantaloupe', qty: 1 },
+      { id: 's-golden-wheat-bread', name: 'Golden Wheat Bread', qty: 1 },
+    ],
+    text: '',
+  },
 ];
 
 export function seedData(): AllData {
@@ -114,14 +127,15 @@ export function seedData(): AllData {
     id: `p-${i + 1}`, wizardId, name, role, goal, talents: talents ?? '', notes: '',
   }));
   const hatches: Hatch[] = hatchRows.map(([wizardId, parentA, parentB, kiosk, goal], i) => ({
-    id: `h-${i + 1}`, wizardId, parentA, parentB, kiosk, goal, status: 'Planned',
+    id: `h-${i + 1}`, wizardId, parentA, parentB, kiosk, goal, status: 'Planned', order: i,
   }));
   return {
     wizards: wizards.map((w) => ({ ...w })),
     pets,
     hatches,
     gardens: [],
-    routines: routines.map((r) => ({ ...r, steps: r.steps.map((s) => ({ ...s })) })),
-    snacks: snacks.map((s) => ({ ...s })),
+    cards: cards.map((c) => ({ ...c, steps: c.steps.map((s) => ({ ...s })), counts: c.counts.map((x) => ({ ...x })) })),
+    routines: [],
+    snacks: [],
   };
 }

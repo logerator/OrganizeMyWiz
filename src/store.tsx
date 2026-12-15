@@ -1,11 +1,12 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { User } from 'firebase/auth';
 import { LocalBackend, type Backend } from './backend';
 import { CloudBackend, firebaseEnabled, watchUser } from './firebase';
+import { migrationFor } from './migrate';
 import { seedData } from './seed';
 import { COLLECTION_NAMES, type AllData, type CollectionName, type Collections } from './types';
 
-const emptyData = (): AllData => ({ wizards: [], pets: [], hatches: [], gardens: [], routines: [], snacks: [] });
+const emptyData = (): AllData => ({ wizards: [], pets: [], hatches: [], gardens: [], cards: [], routines: [], snacks: [] });
 
 /** On first use, fill a backend with the sheet's data, or (on first sign-in) with this device's data. */
 export async function prepareBackend(backend: Backend, local: LocalBackend): Promise<void> {
@@ -82,6 +83,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [backend, local]);
 
   const fail = useCallback((e: unknown) => setError(`Could not save: ${(e as Error).message}`), []);
+
+  // Bring data saved by an older version up to date, once it has all loaded.
+  const migrating = useRef(false);
+  useEffect(() => {
+    if (!ready || !backend || migrating.current) return;
+    const m = migrationFor(data);
+    if (!m) return;
+    migrating.current = true;
+    (async () => {
+      for (const name of COLLECTION_NAMES) {
+        const items = m.put[name] as Collections[typeof name][] | undefined;
+        if (items?.length) await backend.putMany(name, items);
+      }
+      for (const name of COLLECTION_NAMES) {
+        for (const id of m.remove[name] ?? []) await backend.remove(name, id);
+      }
+    })().catch(fail).finally(() => { migrating.current = false; });
+  }, [ready, backend, data, fail]);
 
   const store = useMemo<Store>(() => ({
     data,
