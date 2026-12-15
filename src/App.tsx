@@ -1,29 +1,43 @@
 import { useEffect, useState } from 'react';
-import { dailyStatus, gardenStatus } from './logic';
+import { accountName, accountsOf, dailyStatus, gardenStatus, hatchCooldown, nextHatchFor } from './logic';
 import { useDevicePref, useNow, useStore } from './store';
 import { DailiesPage } from './pages/Dailies';
 import { GardeningPage } from './pages/Gardening';
 import { HatchesPage } from './pages/Hatches';
+import { InfoPage } from './pages/Info';
 import { PetsPage } from './pages/Pets';
-import { RoutinesPage, routineProgress } from './pages/Routines';
 import { SettingsPage } from './pages/Settings';
 import { TodayPage } from './pages/Today';
-import { Dot, WandIcon, wizardColor } from './ui';
+import { WizardsPage } from './pages/Wizards';
+import type { Wizard } from './types';
+import { Corners, Dot, NAV_ICONS, NavIcon, Sky, wizardColor } from './ui';
 
-export type Tab = 'today' | 'pets' | 'hatches' | 'dailies' | 'gardening' | 'routines' | 'settings';
-const TABS: Tab[] = ['today', 'pets', 'hatches', 'dailies', 'gardening', 'routines', 'settings'];
+export type Tab = 'today' | 'wizards' | 'pets' | 'hatches' | 'dailies' | 'gardening' | 'info' | 'settings';
+const TABS: Tab[] = ['today', 'wizards', 'pets', 'hatches', 'dailies', 'gardening', 'info', 'settings'];
+
+/** What every page gets: all wizards, the ones the account filter shows, and the time. */
+export interface View {
+  wizards: Wizard[];
+  shownWizards: Wizard[];
+  inFilter: (wizardId: string) => boolean;
+  /** The account picked at the top, or 'all'. */
+  account: string;
+  now: number;
+  go: (t: Tab) => void;
+}
 
 function tabFromHash(): Tab {
-  const h = window.location.hash.replace(/^#\/?/, '') as Tab;
-  return TABS.includes(h) ? h : 'today';
+  const h = window.location.hash.replace(/^#\/?/, '');
+  if (h === 'routines') return 'info'; // old address
+  return TABS.includes(h as Tab) ? (h as Tab) : 'today';
 }
 
 export function App() {
-  const { data, ready, error, syncMode } = useStore();
+  const { data, ready, error } = useStore();
   useNow(); // redraws every 30s so countdowns tick
   const now = Date.now(); // read fresh on every redraw, so a just-saved time never looks like the future
   const [tab, setTab] = useState<Tab>(tabFromHash);
-  const [filterPref, setFilter] = useDevicePref<string>('wizard', 'all');
+  const [accountPref, setAccount] = useDevicePref<string>('account', 'all');
 
   useEffect(() => {
     const onHash = () => setTab(tabFromHash());
@@ -40,65 +54,76 @@ export function App() {
   };
 
   const wizards = [...data.wizards].sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
-  const filter = filterPref === 'all' || wizards.some((w) => w.id === filterPref) ? filterPref : 'all';
-  const inFilter = (wizardId: string) => filter === 'all' || filter === wizardId;
-  const shownWizards = wizards.filter((w) => inFilter(w.id));
+  const accounts = accountsOf(wizards);
+  const account = accountPref === 'all' || accounts.includes(accountPref) ? accountPref : 'all';
+  const shownWizards = wizards.filter((w) => account === 'all' || accountName(w) === account);
+  const shownIds = new Set(shownWizards.map((w) => w.id));
+  const inFilter = (wizardId: string) => shownIds.has(wizardId);
+  const view: View = { wizards, shownWizards, inFilter, account, now, go };
 
-  const dailyDone = shownWizards.filter((w) => !dailyStatus(w.dailyDoneAt, now).ready).length;
+  // Badges
+  const dailyReady = shownWizards.filter((w) => dailyStatus(w.dailyDoneAt, now).ready).length;
+  const dailyDone = shownWizards.length - dailyReady;
   const gardensReady = data.gardens.filter((g) => inFilter(g.wizardId) && gardenStatus(g, now).ready).length;
-  const routineSteps = data.routines.reduce((acc, r) => { const p = routineProgress(r); return [acc[0] + p.done, acc[1] + p.total]; }, [0, 0]);
+  const hatchReady = shownWizards.filter((w) => hatchCooldown(w.hatchAt, now).ready && nextHatchFor(data.hatches, w.id)).length;
+  const eggs = data.hatches.filter((h) => inFilter(h.wizardId) && h.status === 'Waiting').length;
+  const need = dailyReady + gardensReady + hatchReady + eggs;
+  const plans = data.hatches.filter((h) => inFilter(h.wizardId) && h.status !== 'Hatched').length;
   const nav: [Tab, string, string | null][] = [
-    ['today', 'Today', null],
+    ['today', 'Today', need ? String(need) : '✓'],
+    ['wizards', 'Wizards', String(shownWizards.length)],
     ['pets', 'Pets', String(data.pets.filter((p) => inFilter(p.wizardId)).length)],
-    ['hatches', 'Hatch planner', String(data.hatches.filter((h) => inFilter(h.wizardId) && h.status !== 'Hatched').length)],
-    ['dailies', 'Daily assignments', `${dailyDone}/${shownWizards.length}`],
+    ['hatches', 'Hatch Planner', hatchReady ? `${hatchReady} ready` : String(plans)],
+    ['dailies', 'Daily Assignments', `${dailyDone}/${shownWizards.length}`],
     ['gardening', 'Gardening', gardensReady ? `${gardensReady} ready` : String(data.gardens.filter((g) => inFilter(g.wizardId)).length)],
-    ['routines', 'Routines', `${routineSteps[0]}/${routineSteps[1]}`],
+    ['info', 'Info', String(data.cards.length)],
     ['settings', 'Settings', null],
   ];
-  const accounts = new Set(wizards.map((w) => w.account.trim()).filter(Boolean)).size;
 
   return (
-    <div className="app">
-      <header className="topbar">
-        <div className="brand">
-          <WandIcon />
-          <div>
-            <div className="brand-name">OrganizeMyWiz</div>
-            <div className="brand-sub">
-              {accounts} account{accounts === 1 ? '' : 's'} · {wizards.length} wizard{wizards.length === 1 ? '' : 's'} · {syncMode === 'cloud' ? 'synced' : 'saved on this device'}
-            </div>
-          </div>
-        </div>
-        <div className="chips" role="group" aria-label="Filter by wizard">
-          <button className="chip" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}><Dot color="#6B7186" />All wizards</button>
-          {wizards.map((w) => (
-            <button key={w.id} className="chip" aria-pressed={filter === w.id} onClick={() => setFilter(w.id)}><Dot color={wizardColor(w)} />{w.name}</button>
-          ))}
-        </div>
-      </header>
-
-      {error && <div className="banner" role="alert">{error}</div>}
-
-      <div className="layout">
-        <nav className="nav" aria-label="Sections">
-          {nav.map(([id, label, count]) => (
-            <button key={id} className="nav-item" aria-current={tab === id ? 'page' : undefined} onClick={() => go(id)}>
-              <span>{label}</span>{count && <span className="count">{count}</span>}
+    <>
+      <Sky />
+      <div className="app">
+        <header className="topbar">
+          <div className="title">OrganizeMyWiz</div>
+          <div className="chips account-chips" role="group" aria-label="Filter by account">
+            <button className="chip sky-chip" aria-pressed={account === 'all'} onClick={() => setAccount('all')}>
+              <span className="dots"><Dot color="#B9C2E0" /></span>All Accounts
             </button>
-          ))}
-        </nav>
-        <main className="main">
-          {!ready ? <p className="loading">Loading your wizards…</p>
-            : tab === 'today' ? <TodayPage wizards={wizards} shownWizards={shownWizards} inFilter={inFilter} now={now} go={go} />
-            : tab === 'pets' ? <PetsPage wizards={wizards} inFilter={inFilter} />
-            : tab === 'hatches' ? <HatchesPage wizards={wizards} inFilter={inFilter} />
-            : tab === 'dailies' ? <DailiesPage wizards={shownWizards} now={now} />
-            : tab === 'gardening' ? <GardeningPage wizards={wizards} inFilter={inFilter} now={now} />
-            : tab === 'routines' ? <RoutinesPage />
-            : <SettingsPage wizards={wizards} />}
-        </main>
+            {accounts.map((a) => (
+              <button key={a} className="chip sky-chip" aria-pressed={account === a} onClick={() => setAccount(a)}>
+                <span className="dots">{wizards.filter((w) => accountName(w) === a).map((w) => <Dot key={w.id} color={wizardColor(w)} />)}</span>{a}
+              </button>
+            ))}
+          </div>
+        </header>
+
+        {error && <div className="banner" role="alert">{error}</div>}
+
+        <div className="layout">
+          <nav className="nav" aria-label="Sections">
+            {nav.map(([id, label, count]) => (
+              <button key={id} className="nav-item" aria-current={tab === id ? 'page' : undefined} onClick={() => go(id)}>
+                <NavIcon d={NAV_ICONS[id]} />
+                <span>{label}</span>{count && <span className="count">{count}</span>}
+              </button>
+            ))}
+          </nav>
+          <main className="main">
+            <div className="ribbon" aria-hidden="true" />
+            <Corners />
+            {!ready ? <p className="loading">Loading your wizards…</p>
+              : tab === 'today' ? <TodayPage view={view} />
+              : tab === 'wizards' ? <WizardsPage view={view} accounts={account === 'all' ? accounts : [account]} />
+              : tab === 'pets' ? <PetsPage wizards={wizards} inFilter={inFilter} />
+              : tab === 'hatches' ? <HatchesPage view={view} />
+              : tab === 'dailies' ? <DailiesPage wizards={shownWizards} now={now} />
+              : tab === 'gardening' ? <GardeningPage view={view} />
+              : tab === 'info' ? <InfoPage />
+              : <SettingsPage />}
+          </main>
+        </div>
       </div>
-    </div>
+    </>
   );
 }
