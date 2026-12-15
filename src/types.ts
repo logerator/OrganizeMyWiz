@@ -19,6 +19,13 @@ export interface Wizard {
   order: number;
   /** When today's daily assignment was finished (ms since epoch), or null. */
   dailyDoneAt: number | null;
+  /** Free text, so it can be empty. Missing on data saved before the Wizards tab. */
+  level?: string;
+  info?: string;
+  /** When this wizard last hatched (ms since epoch): a wizard can hatch once every 24 hours. */
+  hatchAt?: number | null;
+  /** The hatch plan started at hatchAt, so cancelling can put it back in the list. */
+  lastHatchId?: string | null;
 }
 
 export const PET_ROLES = ['Energy', 'Training', 'Base', 'Parent', 'Support', 'Utility', 'Other'] as const;
@@ -45,6 +52,8 @@ export interface Hatch {
   kiosk: string;
   goal: string;
   status: HatchStatus;
+  /** Place in the priority list: lower comes first. */
+  order?: number;
 }
 
 export interface Garden {
@@ -76,16 +85,32 @@ export interface Snack {
   qty: number;
 }
 
+export const CARD_KINDS = ['checklist', 'counter', 'note'] as const;
+export type CardKind = (typeof CARD_KINDS)[number];
+
+/** A card on the Info tab: a checklist (like a routine), a set of counters (like snacks), or a note. */
+export interface InfoCard {
+  id: string;
+  kind: CardKind;
+  title: string;
+  order: number;
+  steps: RoutineStep[];
+  counts: { id: string; name: string; qty: number }[];
+  text: string;
+}
+
 export interface Collections {
   wizards: Wizard;
   pets: Pet;
   hatches: Hatch;
   gardens: Garden;
+  cards: InfoCard;
+  /** Older data, moved into cards when the app loads. */
   routines: Routine;
   snacks: Snack;
 }
 
 export type CollectionName = keyof Collections;
-export const COLLECTION_NAMES: CollectionName[] = ['wizards', 'pets', 'hatches', 'gardens', 'routines', 'snacks'];
+export const COLLECTION_NAMES: CollectionName[] = ['wizards', 'pets', 'hatches', 'gardens', 'cards', 'routines', 'snacks'];
 
 export type AllData = { [K in CollectionName]: Collections[K][] };

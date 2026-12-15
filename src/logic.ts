@@ -76,3 +76,61 @@ export function newId(): string {
   if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID();
   return Math.random().toString(36).slice(2) + Date.now().toString(36);
 }
+
+/** Hours and minutes typed into a form, as milliseconds (minutes capped at 59, nothing negative). */
+export function hoursMinutesToMs(hours: string | number, minutes: string | number): number {
+  const h = Math.max(0, Math.floor(Number(hours) || 0));
+  const m = Math.min(59, Math.max(0, Math.floor(Number(minutes) || 0)));
+  return (h * 60 + m) * 60000;
+}
+
+/** Milliseconds as whole hours and minutes, rounded up to the minute. */
+export function msToHoursMinutes(ms: number): { hours: number; minutes: number } {
+  const total = Math.max(0, Math.ceil(ms / 60000));
+  return { hours: Math.floor(total / 60), minutes: total % 60 };
+}
+
+/**
+ * Put a garden at a chosen stage with a chosen time left before the next stage.
+ * Time left is capped at the stage's full length; at Elder it is ignored.
+ */
+export function setGardenStage<G extends Pick<Garden, 'stage' | 'stageStartedAt'>>(garden: G, stage: number, msLeft: number, now: number): G {
+  const s = Math.min(Math.max(0, Math.round(stage)), ELDER_STAGE);
+  if (s === ELDER_STAGE) return { ...garden, stage: s, stageStartedAt: now };
+  const full = GARDEN_STAGE_MINUTES[s] * 60000;
+  const left = Math.min(full, Math.max(0, msLeft));
+  return { ...garden, stage: s, stageStartedAt: now - (full - left) };
+}
+
+/** A wizard can hatch once every 24 hours. */
+export function hatchCooldown(hatchAt: number | null | undefined, now: number): DailyStatus {
+  return dailyStatus(hatchAt ?? null, now);
+}
+
+/** The hatchAt that leaves `msLeft` until the wizard can hatch again (null: ready now). */
+export function hatchAtForTimeLeft(msLeft: number, now: number): number | null {
+  if (msLeft <= 0) return null;
+  return now - (DAY - Math.min(DAY, msLeft));
+}
+
+/** Hatch plans in priority order. Plans with no order yet go last, in a stable order. */
+export function byPriority<H extends { id: string; order?: number }>(hatches: H[]): H[] {
+  return [...hatches].sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity) || a.id.localeCompare(b.id));
+}
+
+/** The plan a wizard hatches next: the first one still Planned in priority order. */
+export function nextHatchFor<H extends { id: string; order?: number; wizardId: string; status: string }>(hatches: H[], wizardId: string): H | undefined {
+  return byPriority(hatches).find((h) => h.wizardId === wizardId && h.status === 'Planned');
+}
+
+/** Account names in the order their first wizard appears. */
+export function accountsOf(wizards: { account: string }[]): string[] {
+  const out: string[] = [];
+  for (const w of wizards) {
+    const a = w.account.trim() || 'No account';
+    if (!out.includes(a)) out.push(a);
+  }
+  return out;
+}
+
+export const accountName = (w: { account: string }) => w.account.trim() || 'No account';

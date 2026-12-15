@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LocalBackend, type Backend } from './backend';
+import { migrationFor } from './migrate';
 import { seedData } from './seed';
 import { prepareBackend } from './store';
 import { COLLECTION_NAMES } from './types';
@@ -20,7 +21,13 @@ describe('seed data from the sheet', () => {
     expect(d.wizards.map((w) => w.name)).toEqual(['Balance', 'Storm', 'Fire', 'Myth']);
     expect(d.pets.length).toBe(53);
     expect(d.hatches.length).toBe(14);
-    expect(d.routines[0].steps.length).toBe(9);
+    expect(d.cards.find((c) => c.kind === 'checklist')?.steps.length).toBe(9);
+    expect(d.cards.find((c) => c.kind === 'counter')?.counts.length).toBe(3);
+    expect(d.wizards.map((w) => w.account)).toEqual(['Account 1', 'Account 2', 'Account 3', 'Account 4']);
+    expect(d.hatches.map((h) => h.order)).toEqual(d.hatches.map((_, i) => i));
+  });
+  it('needs no migration', () => {
+    expect(migrationFor(d)).toBeNull();
   });
   it('every item belongs to a real wizard and ids are unique', () => {
     const ids = new Set(d.wizards.map((w) => w.id));
