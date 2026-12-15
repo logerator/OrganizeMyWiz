@@ -47,7 +47,7 @@ button:disabled { cursor: default; }
 .topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; min-height: 64px; }
 .title {
   font-family: Fraunces, Georgia, serif; font-variation-settings: 'SOFT' 100; font-weight: 800; font-size: 36px; line-height: 1.05;
-  letter-spacing: .01em; color: #F7DC8C; text-shadow: 0 0 18px rgba(247, 220, 140, .35), 0 2px 6px rgba(0, 0, 0, .45);
+  letter-spacing: .01em; color: #F7DC8C; text-shadow: 0 2px 6px rgba(0, 0, 0, .45);
 }
 .account-chips { margin-right: 140px; }
 .layout { display: flex; flex-wrap: wrap; gap: 22px; align-items: flex-start; }
