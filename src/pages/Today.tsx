@@ -1,131 +1,130 @@
-import { useState } from 'react';
-import { checkGarden, dailyStatus, formatDuration, gardenStatus, newId } from '../logic';
+import type { View } from '../App';
+import { byPriority, checkGarden, dailyStatus, formatDuration, gardenStatus, hatchCooldown, nextHatchFor } from '../logic';
 import { useStore } from '../store';
-import type { Snack, Wizard } from '../types';
-import { Dot, Modal, WizardSelect, wizardColor } from '../ui';
+import { Dot, wizardColor } from '../ui';
 import { useDailyToggle } from './Dailies';
-import { hatchTitle } from './Hatches';
-import { routineProgress } from './Routines';
-import type { Tab } from '../App';
+import { hatchTitle, useHatchActions } from './Hatches';
 
-function SnackForm({ snack, wizards, onClose }: { snack: Snack; wizards: Wizard[]; onClose: () => void }) {
-  const { put, remove, data } = useStore();
-  const [draft, setDraft] = useState(snack);
-  const isNew = !data.snacks.some((s) => s.id === snack.id);
-  return (
-    <Modal title={isNew ? 'Add snack' : 'Edit snack'} onClose={onClose}
-      onSubmit={() => put('snacks', { ...draft, name: draft.name.trim() || 'Snack', qty: Math.max(0, Math.round(draft.qty)) })}
-      onDelete={isNew ? undefined : () => remove('snacks', snack.id)}>
-      <label className="field">Snack<input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} autoFocus required /></label>
-      <div className="fields-2">
-        <label className="field">How many<input type="number" min={0} value={draft.qty} onChange={(e) => setDraft({ ...draft, qty: Number(e.target.value) })} /></label>
-        <label className="field">Wizard<WizardSelect wizards={wizards} value={draft.wizardId} onChange={(v) => setDraft({ ...draft, wizardId: v })} /></label>
-      </div>
-    </Modal>
-  );
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+function joinAnd(parts: string[]): string {
+  return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];
 }
 
-export function TodayPage({ wizards, shownWizards, inFilter, now, go }: {
-  wizards: Wizard[]; shownWizards: Wizard[]; inFilter: (id: string) => boolean; now: number; go: (t: Tab) => void;
-}) {
+/** Today: a newspaper front page with only what needs checking. */
+export function TodayPage({ view }: { view: View }) {
+  const { wizards, shownWizards, inFilter, now, go } = view;
   const { data, put } = useStore();
   const toggleDaily = useDailyToggle();
-  const [snack, setSnack] = useState<Snack | null>(null);
+  const hatch = useHatchActions();
   const byId = new Map(wizards.map((w) => [w.id, w]));
-  const color = (id: string) => wizardColor(byId.get(id));
 
-  const dailyDone = shownWizards.filter((w) => !dailyStatus(w.dailyDoneAt, now).ready).length;
+  const dailies = shownWizards.map((w) => ({ w, s: dailyStatus(w.dailyDoneAt, now) }))
+    .sort((a, b) => Number(b.s.ready) - Number(a.s.ready));
+  const dailyReady = dailies.filter((d) => d.s.ready).length;
+
   const gardens = data.gardens.filter((g) => inFilter(g.wizardId))
     .map((g) => ({ g, s: gardenStatus(g, now) }))
-    .sort((a, b) => Number(b.s.ready) - Number(a.s.ready) || a.s.msLeft - b.s.msLeft);
-  const training = data.pets.filter((p) => inFilter(p.wizardId) && (p.role === 'Training' || p.role === 'Energy'));
-  const hatches = data.hatches.filter((h) => inFilter(h.wizardId) && h.status !== 'Hatched')
-    .sort((a, b) => Number(b.status === 'Waiting') - Number(a.status === 'Waiting'));
-  const snacks = data.snacks.filter((s) => inFilter(s.wizardId));
-  const dateLabel = new Date(now).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+    .sort((a, b) => Number(b.s.ready) - Number(a.s.ready) || (a.s.final ? 1 : 0) - (b.s.final ? 1 : 0) || a.s.msLeft - b.s.msLeft);
+  const gardenReady = gardens.filter((x) => x.s.ready).length;
+
+  const slots = shownWizards.map((w) => ({ w, cd: hatchCooldown(w.hatchAt, now), next: nextHatchFor(data.hatches, w.id) }));
+  const readySlots = slots.filter((x) => x.cd.ready && x.next);
+  const soonest = slots.filter((x) => !x.cd.ready && x.next).sort((a, b) => a.cd.msLeft - b.cd.msLeft)[0];
+  const eggs = byPriority(data.hatches.filter((h) => inFilter(h.wizardId) && h.status === 'Waiting'));
+
+  const need = dailyReady + gardenReady + readySlots.length + eggs.length;
+  const parts: string[] = [];
+  if (dailyReady) parts.push(`${plural(dailyReady, 'wizard still has a daily assignment', 'wizards still have a daily assignment')} to do`);
+  if (gardenReady) parts.push(`${plural(gardenReady, 'garden is', 'gardens are')} ready to be checked`);
+  if (readySlots.length) parts.push(`${plural(readySlots.length, 'wizard is', 'wizards are')} ready to hatch`);
+  if (eggs.length) parts.push(`${plural(eggs.length, 'egg is', 'eggs are')} waiting in the hatchery`);
+  const lede = need === 0
+    ? 'All is quiet in the Spiral today. Every assignment is done and every garden is growing; check back when the next timer runs out.'
+    : `Good news, wizard: ${joinAnd(parts)}. Here is everything that needs you today.`;
+
+  const date = new Date(now);
+  const dayOfYear = Math.floor((Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) - Date.UTC(date.getFullYear(), 0, 0)) / 86400000);
 
   return (
-    <>
-      <div className="page-head"><div className="grow"><h1>Today</h1><p>{dateLabel} · what needs doing across your wizards</p></div></div>
-      <div className="grid today">
-        <section className="card">
-          <div className="card-head"><h2>Daily assignments</h2><span className="meta">{dailyDone} of {shownWizards.length} done</span></div>
-          {shownWizards.map((w) => {
-            const s = dailyStatus(w.dailyDoneAt, now);
-            return (
-              <div key={w.id} className="row">
-                <Dot color={wizardColor(w)} />
-                <div className="body"><div className="title">{w.name}</div>
-                  <div className="sub" style={{ color: s.ready ? '#6EE0D4' : undefined }}>{s.ready ? 'Ready to do' : `Done · ready again in ${formatDuration(s.msLeft)}`}</div></div>
-                <button className={`btn small ${s.ready ? 'primary' : ''}`} onClick={() => toggleDaily(w, now)}>{s.ready ? 'Mark done' : 'Undo'}</button>
+    <div className="paper">
+      <div className="masthead">
+        <div className="band top">Vol. I · No. {dayOfYear} · Price: one gold coin</div>
+        <h1 className="mast">Today in the Spiral</h1>
+        <div className="band bottom">
+          <span>{date.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}</span>
+          <span>{need ? `${plural(need, 'thing needs', 'things need')} you` : 'Nothing needs you right now'}</span>
+        </div>
+      </div>
+
+      <p className="lede"><span className="dropcap">{lede.charAt(0)}</span>{lede.slice(1)}</p>
+
+      <div className="columns">
+        <section className="column">
+          <div className="kicker">Daily Assignments</div>
+          <h2>{dailyReady ? cap(plural(dailyReady, 'Assignment Awaits', 'Assignments Await')) : 'Every Assignment Done'}</h2>
+          {dailies.map(({ w, s }) => (
+            <div key={w.id} className="item">
+              <Dot color={wizardColor(w)} size={11} />
+              <div className="body">
+                <div className="name">{w.name}</div>
+                <div className={`status ${s.ready ? 'good' : ''}`}>{s.ready ? 'Ready to do' : `Done · ready again in ${formatDuration(s.msLeft)}`} · {w.account}</div>
               </div>
-            );
-          })}
-          {shownWizards.length === 0 && <p className="empty">No wizards yet. Add them in Settings.</p>}
+              <button className={`btn small ${s.ready ? 'primary' : ''}`} onClick={() => toggleDaily(w, now)}>{s.ready ? 'Mark Done' : 'Undo'}</button>
+            </div>
+          ))}
+          {dailies.length === 0 && <p className="quiet">No wizards yet. Add them on the Wizards tab.</p>}
         </section>
 
-        <section className="card">
-          <div className="card-head"><h2>Gardens</h2><button className="link-btn" onClick={() => go('gardening')}>See all</button></div>
+        <section className="column">
+          <div className="kicker">Gardens</div>
+          <h2>{gardenReady ? plural(gardenReady, 'Garden Ready to Check', 'Gardens Ready to Check') : 'Gardens Growing Quietly'}</h2>
           {gardens.map(({ g, s }) => (
-            <div key={g.id} className="row">
-              <Dot color={color(g.wizardId)} />
-              <div className="body"><div className="title">{g.name}</div>
-                <div className="sub" style={{ color: s.ready ? 'var(--warn)' : undefined }}>
+            <div key={g.id} className="item">
+              <Dot color={wizardColor(byId.get(g.wizardId))} size={11} />
+              <div className="body">
+                <div className="name">{g.name}</div>
+                <div className={`status ${s.ready ? 'gold' : s.final ? 'good' : ''}`}>
                   {s.final ? 'Elder · fully grown' : s.ready ? `Ready to check · still ${s.stageName}` : `${s.stageName} · ${s.nextName} in ${formatDuration(s.msLeft)}`}
-                </div></div>
+                </div>
+              </div>
               {s.ready && <button className="btn small warn" onClick={() => put('gardens', checkGarden(g, Date.now()))}>Checked</button>}
             </div>
           ))}
-          {gardens.length === 0 && <p className="empty">No gardens planted.</p>}
+          {gardens.length === 0 && <p className="quiet">No gardens planted.</p>}
+          <button className="link-btn start" onClick={() => go('gardening')}>All gardens</button>
         </section>
 
-        <section className="card">
-          <div className="card-head"><h2>Pets in training</h2><button className="link-btn" onClick={() => go('pets')}>See all</button></div>
-          {training.slice(0, 8).map((p) => (
-            <div key={p.id} className="row"><Dot color={color(p.wizardId)} />
-              <div className="body"><div className="title">{p.name}</div><div className="sub">{p.goal}</div></div></div>
-          ))}
-          {training.length === 0 && <p className="empty">No pets marked Training or Energy.</p>}
-        </section>
-
-        <section className="card">
-          <div className="card-head"><h2>Hatches up next</h2><button className="link-btn" onClick={() => go('hatches')}>See all</button></div>
-          {hatches.slice(0, 5).map((h) => (
-            <div key={h.id} className="row"><Dot color={color(h.wizardId)} />
-              <div className="body"><div className="title">{hatchTitle(h)}</div>{h.goal && <div className="sub">{h.goal}</div>}</div>
-              <span className={`pill status-${h.status}`}>{h.status}</span></div>
-          ))}
-          {hatches.length === 0 && <p className="empty">Nothing planned.</p>}
-        </section>
-
-        <section className="card">
-          <div className="card-head"><h2>Double pet XP snacks</h2>
-            <button className="link-btn" disabled={!wizards.length} onClick={() => setSnack({ id: newId(), wizardId: shownWizards[0]?.id ?? wizards[0].id, name: '', qty: 1 })}>Add</button></div>
-          {snacks.map((s) => (
-            <div key={s.id} className="row">
-              <div className="body"><button className="link-btn" style={{ color: 'var(--text)', fontSize: 15, padding: 0, textAlign: 'left' }} onClick={() => setSnack(s)}>{s.name}</button>
-                <div className="sub">{byId.get(s.wizardId)?.name}</div></div>
-              <button className="btn small" aria-label={`One fewer ${s.name}`} onClick={() => put('snacks', { ...s, qty: Math.max(0, s.qty - 1) })}>−</button>
-              <span style={{ minWidth: 28, textAlign: 'center' }}>×{s.qty}</span>
-              <button className="btn small" aria-label={`One more ${s.name}`} onClick={() => put('snacks', { ...s, qty: s.qty + 1 })}>+</button>
+        <section className="column">
+          <div className="kicker">Hatchery</div>
+          <h2>{readySlots.length ? plural(readySlots.length, 'Wizard Ready to Hatch', 'Wizards Ready to Hatch') : eggs.length ? plural(eggs.length, 'Egg Waiting', 'Eggs Waiting') : 'A Quiet Hatchery'}</h2>
+          {readySlots.map(({ w, next }) => (
+            <div key={w.id} className="item">
+              <Dot color={wizardColor(w)} size={11} />
+              <div className="body">
+                <div className="name">{w.name} can hatch</div>
+                <div className="status good">Up next: {hatchTitle(next!)}</div>
+              </div>
+              <button className="btn small primary" onClick={() => hatch.start(w, next!)}>Start Hatch</button>
             </div>
           ))}
-          {snacks.length === 0 && <p className="empty">No snacks tracked.</p>}
+          {eggs.map((h) => (
+            <div key={h.id} className="item">
+              <Dot color={wizardColor(byId.get(h.wizardId))} size={11} />
+              <div className="body">
+                <div className="name">{hatchTitle(h)}</div>
+                <div className="status gold">Egg waiting · {byId.get(h.wizardId)?.name}</div>
+              </div>
+              <button className="btn small warn" onClick={() => hatch.markHatched(h)}>Hatched</button>
+            </div>
+          ))}
+          {readySlots.length === 0 && eggs.length === 0 && (
+            <p className="quiet">No wizard can hatch right now.{soonest && ` ${soonest.w.name} can hatch again in ${formatDuration(soonest.cd.msLeft)}.`}</p>
+          )}
+          <button className="link-btn start" onClick={() => go('hatches')}>All hatch plans</button>
         </section>
-
-        {data.routines.map((r) => {
-          const p = routineProgress(r);
-          return (
-            <section key={r.id} className="card">
-              <div className="card-head"><h2>{r.name}</h2><span className="meta">{p.done} of {p.total}</span></div>
-              <div className="bar"><div style={{ width: `${p.total ? (p.done / p.total) * 100 : 0}%` }} /></div>
-              <div className="sub">Next: <span style={{ color: 'var(--text)' }}>{p.next}</span></div>
-              <button className="btn small primary" style={{ alignSelf: 'flex-start' }} onClick={() => go('routines')}>Open routine</button>
-            </section>
-          );
-        })}
       </div>
-      {snack && <SnackForm snack={snack} wizards={wizards} onClose={() => setSnack(null)} />}
-    </>
+    </div>
   );
 }
